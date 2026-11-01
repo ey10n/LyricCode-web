@@ -6,13 +6,15 @@
   const { Editor, Text, UI, PdfImport, Sheet, Cloud, Library, ChordPalette } = LC;
 
   /** 画面に出す版の番号。公開し直すときは sw.js の CACHE と同じ番号に上げる */
-  const APP_VERSION = 'v11';
+  const APP_VERSION = 'v12';
 
   const MODE_NAMES = { lyric: '歌詞編集', chord: 'コード編集', both: '歌詞＋コード編集', view: '閲覧' };
   const MODE_KEYS = ['lyric', 'chord', 'both', 'view'];
   /** 曲の一覧を持つ前の版の、書きかけの 1 曲（初めて開いたときに曲の一覧へ移す） */
   const DRAFT_KEY = 'lyriccode.draft';
   const SETTINGS_KEY = 'lyriccode.settings';
+  /** 曲ごとの文字の大きさ（曲の id → px）。端末ごとに画面の大きさが違うので、同期はしない */
+  const FONT_SIZES_KEY = 'lyriccode.fontSizes';
   const FILE_TYPES = [{ description: 'LyricCode ファイル', accept: { 'text/plain': ['.lct', '.txt'] } }];
   /** iPad のアプリ版の「Web 版へ書き出す」で作るファイルの形式 */
   const BUNDLE_FORMAT = 'lyriccode-library';
@@ -173,6 +175,7 @@
     library.currentId = id;
     fileHandle = null;
     editor.choosingSplit = false;
+    applySongFontSize(id);
     editor.setSheetText(s.text, s.style);
     editor.splitStart = s.splitLine ?? null;
     updateSplitBar();
@@ -200,7 +203,31 @@
   };
   editor.onStatus = updateStatus;
   editor.onRangeChange = () => palette.refresh();
-  editor.onZoom = () => { updateToolbar(); saveSettings(); };
+  editor.onZoom = () => { updateToolbar(); saveSettings(); rememberFontSize(); };
+
+  // ---- 曲ごとの文字の大きさ（変えたらその曲に覚え、次にその曲を開いたときに使う） ----
+
+  let fontSizes = {};
+  try { fontSizes = JSON.parse(localStorage.getItem(FONT_SIZES_KEY) || '{}') || {}; } catch (e) { fontSizes = {}; }
+
+  function saveFontSizes() {
+    try { localStorage.setItem(FONT_SIZES_KEY, JSON.stringify(fontSizes)); } catch (e) { /* 無視 */ }
+  }
+
+  function rememberFontSize() {
+    if (!currentId || fontSizes[currentId] === editor.fontSize) return;
+    fontSizes[currentId] = editor.fontSize;
+    saveFontSizes();
+  }
+
+  /** 曲を開いたとき：その曲で前に使った大きさにする（まだ覚えていない曲は、最後に使った大きさのまま） */
+  function applySongFontSize(id) {
+    const v = fontSizes[id];
+    if (Number.isFinite(v) && v !== editor.fontSize) {
+      editor.fontSize = v;
+      updateToolbar();
+    }
+  }
 
   // 取り込んだときに文字コードを読み取れなかった曲（「�」がある）を開いたら知らせる（曲ごとに 1 回）
   const warnedBroken = new Set();
@@ -633,6 +660,7 @@
       const song = library.get(action.remove);
       if (song && await UI.confirm('曲を削除', `「${song.name}」を削除しますか？\nプレイリストからも外れます（同期している他の端末からも消えます）。`)) {
         library.remove(song.id);   // プレイリストからも外れる
+        if (song.id in fontSizes) { delete fontSizes[song.id]; saveFontSizes(); }
         if (playing) updatePlayBar();
         if (song.id === currentId) {
           currentId = '';
@@ -1264,6 +1292,7 @@
     editor.fontSize = d === 0 ? LC.DEFAULT_FONT_SIZE : editor.fontSize + d * 2;
     updateToolbar();
     saveSettings();
+    rememberFontSize();
   }
 
   // パレットの「直接入力」：コード名を入れる（空にするとコードを削除）
@@ -1353,7 +1382,7 @@
       '<p>コード行に、打った文字（サビ、×2、rit. など）をそのまま置きます。空白で次の位置へ進みます。</p>' +
       '<h3>歌詞の行・テキストで編集・文字の大きさ・画面</h3>' +
       '<p>「編集」→「上に行を挿入」「下に行を挿入」「行を削除」。「テキストで編集...」では、コード行と歌詞行をテキストのまま全体を直せます（点滅・色・太字は消えます）。' +
-      '文字の大きさは A− / A＋ か 2 本指のピンチで変えます（全曲共通）。「表示」→「画面の明るさ」でライト / ダークを選べます' +
+      '文字の大きさは A− / A＋ か 2 本指のピンチで変えます。曲ごとに覚え、次にその曲を開いたときもその大きさで表示します（まだ変えていない曲は、最後に使った大きさ）。「表示」→「画面の明るさ」でライト / ダークを選べます' +
       '（プレイリストの表示中は、上の帯の曲名をタップしても切り替わります）。開いている間は画面を消さないようにします。</p>' +
       '<h3>ショートカット</h3>' +
       t([

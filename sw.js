@@ -7,7 +7,7 @@
 //
 // 公開し直すときは CACHE の番号と、js/app.js の APP_VERSION を同じ番号に上げる。
 
-const CACHE = 'lyriccode-v11';
+const CACHE = 'lyriccode-v12';
 const ASSETS = [
   './',
   'index.html',
