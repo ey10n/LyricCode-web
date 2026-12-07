@@ -22,7 +22,31 @@
   /** 画面を開いている間、他の端末の更新を見に行く間隔 */
   const POLL_MS = 60 * 1000;
 
-  class SyncError extends Error {}
+  /** 一時的なエラー（回数制限・通信の途切れ・GitHub の不調）で、自動でやり直すまでの回数 */
+  const MAX_RETRIES = 3;
+
+  /**
+   * 同期のエラー。transient は、時間を置けば直るもの（自動でやり直す）。
+   * retryAfterMs は、GitHub が示した待ち時間（回数制限のとき）
+   */
+  class SyncError extends Error {
+    constructor(message, transient = false, retryAfterMs = 0) {
+      super(message);
+      this.transient = transient;
+      this.retryAfterMs = retryAfterMs;
+    }
+  }
+
+  /** 回数制限のとき、GitHub が示した待ち時間（ミリ秒）。示されていなければ 1 分 */
+  function rateLimitWait(res) {
+    const after = Number(res.headers.get('retry-after'));
+    if (after > 0) return after * 1000;
+    const reset = Number(res.headers.get('x-ratelimit-reset'));
+    if (res.headers.get('x-ratelimit-remaining') === '0' && reset > 0) {
+      return Math.max(reset * 1000 - Date.now(), 0) + 1000;
+    }
+    return 60 * 1000;
+  }
 
   function loadJSON(key, fallback) {
     try {
@@ -68,11 +92,18 @@
         },
       });
     } catch (e) {
-      throw new SyncError('通信できませんでした。インターネット接続を確認してください。');
+      throw new SyncError('通信できませんでした。インターネット接続を確認してください。', true);
     }
     if (res.ok) return res.json();
     let msg = '';
     try { msg = (await res.json()).message || ''; } catch (e) { /* 本文なし */ }
+    // 回数制限（短い時間に通信が多すぎた）。待てば直る
+    if (res.status === 429 || (res.status === 403 && (/rate limit/i.test(msg) ||
+        res.headers.get('x-ratelimit-remaining') === '0' || res.headers.get('retry-after')))) {
+      const wait = rateLimitWait(res);
+      throw new SyncError(`GitHub の回数制限です（${res.status}）。${Math.ceil(wait / 60000)} 分ほど待ってから同期します。\n${msg}`, true, wait);
+    }
+    if (res.status >= 500) throw new SyncError(`GitHub の一時的なエラー (${res.status})\n${msg}`, true);
     if (res.status === 401) throw new SyncError('トークンが正しくないか、期限が切れています。同期の設定で登録し直してください。');
     if (res.status === 403 || res.status === 404) {
       throw new SyncError(`トークンに Gist の権限が無いか、同期用の Gist が見つかりません（${res.status}）。\n${msg}`);
@@ -101,7 +132,7 @@
       try {
         text = await (await fetch(f.raw_url, { cache: 'no-store' })).text();
       } catch (e) {
-        throw new SyncError('同期用の Gist の中身（大きいファイル）を読めませんでした。インターネット接続を確認してください。');
+        throw new SyncError('同期用の Gist の中身（大きいファイル）を読めませんでした。インターネット接続を確認してください。', true);
       }
     }
     try {
@@ -135,6 +166,8 @@
       this.again = false;
       this.timer = 0;
       this.lastPull = 0;
+      this.failures = 0;       // 続けて失敗した回数（一時的なエラー）
+      this.waitUntil = 0;      // 回数制限で、この時刻までは GitHub に問い合わせない
       setInterval(() => {
         if (document.visibilityState === 'visible') this.syncNow();
       }, POLL_MS);
@@ -208,6 +241,10 @@
         this.again = true;
         return;
       }
+      if (Date.now() < this.waitUntil) {
+        // 回数制限の待ち時間の間は問い合わせない（待ち時間が過ぎたら、予約しておいた同期が動く）
+        return;
+      }
       clearTimeout(this.timer);
       this.busy = true;
       this.lastPull = Date.now();
@@ -248,10 +285,21 @@
         this.saveMeta();
         const t = new Date();
         this.hooks.status('ok', `同期済み ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`, '');
+        this.failures = 0;
       } catch (e) {
         // 通信以外の思わぬエラーも、何が起きたか分かるように種類を付けて出す
         const msg = e instanceof SyncError ? e.message : `${e && e.name || 'Error'}: ${e && e.message || e}`;
-        this.hooks.status('error', '同期エラー', msg);
+        if (e instanceof SyncError && e.transient && this.failures < MAX_RETRIES) {
+          // 一時的なエラーは、エラーとして出さずに少し待ってやり直す
+          this.failures++;
+          const wait = e.retryAfterMs || 20 * 1000 * this.failures;
+          if (e.retryAfterMs) this.waitUntil = Date.now() + wait;
+          this.hooks.status('busy', '同期: 少し待ってやり直します', msg);
+          clearTimeout(this.timer);
+          this.timer = setTimeout(() => this.syncNow(), wait + 100);
+        } else {
+          this.hooks.status('error', '同期エラー', msg);
+        }
       } finally {
         this.busy = false;
         if (this.again) {
@@ -276,6 +324,7 @@
         this.meta.synced = key(local);
       }
       this.saveMeta();
+      this.failures = 0;
       const t = new Date();
       this.hooks.status('ok', `同期済み ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`, '');
     }
