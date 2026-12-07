@@ -224,7 +224,9 @@
     schedule() {
       if (!this.enabled) return;
       clearTimeout(this.timer);
-      this.timer = setTimeout(() => this.syncNow(), PUSH_DELAY_MS);
+      // 回数制限で待っている間は、待ち時間が過ぎてから
+      const delay = Math.max(PUSH_DELAY_MS, this.waitUntil - Date.now() + 100);
+      this.timer = setTimeout(() => this.syncNow(), delay);
     }
 
     /** 画面に戻ったときなど。続けて呼ばれても 10 秒に 1 回まで */
@@ -242,7 +244,8 @@
         return;
       }
       if (Date.now() < this.waitUntil) {
-        // 回数制限の待ち時間の間は問い合わせない（待ち時間が過ぎたら、予約しておいた同期が動く）
+        // 回数制限の待ち時間の間は問い合わせず、待ち時間が過ぎたら同期する
+        this.schedule();
         return;
       }
       clearTimeout(this.timer);
@@ -293,10 +296,10 @@
           // 一時的なエラーは、エラーとして出さずに少し待ってやり直す
           this.failures++;
           const wait = e.retryAfterMs || 20 * 1000 * this.failures;
-          if (e.retryAfterMs) this.waitUntil = Date.now() + wait;
-          this.hooks.status('busy', '同期: 少し待ってやり直します', msg);
-          clearTimeout(this.timer);
-          this.timer = setTimeout(() => this.syncNow(), wait + 100);
+          this.waitUntil = Date.now() + wait;
+          const t = new Date(this.waitUntil);
+          this.hooks.status('busy', `同期: ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')} にやり直します`, msg);
+          this.schedule();
         } else {
           this.hooks.status('error', '同期エラー', msg);
         }

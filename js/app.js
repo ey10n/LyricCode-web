@@ -6,7 +6,7 @@
   const { Editor, Text, UI, PdfImport, Sheet, Cloud, Library, ChordPalette } = LC;
 
   /** 画面に出す版の番号。公開し直すときは sw.js の CACHE と同じ番号に上げる */
-  const APP_VERSION = 'v15';
+  const APP_VERSION = 'v16';
 
   const MODE_NAMES = { lyric: '歌詞編集', chord: 'コード編集', both: '歌詞＋コード編集', view: '閲覧' };
   const MODE_KEYS = ['lyric', 'chord', 'both', 'view'];
@@ -287,12 +287,14 @@
 
   let cloud = null;
   let lastSyncError = '';
+  let syncDetail = '';   // 今の状態の詳しい説明（エラーややり直しの理由。同期の画面に出す）
   const syncBtn = document.getElementById('syncBtn');
   const syncText = document.getElementById('syncText');
 
   function setSyncStatus(kind, text, detail) {
     syncBtn.dataset.kind = kind;
     syncText.textContent = text;
+    syncDetail = detail || '';
     syncBtn.title = detail ? `${text}\n${detail}` : `他の端末との同期（${text}）`;
     // 同期できなくても、ほかの機能はそのまま使える。
     // 1 分ごとに同期を試すので、同じエラーが続く間は最初の 1 回だけ知らせる
@@ -414,10 +416,10 @@
         ? `同期しています（${syncText.textContent}・同期先 Gist ${cloud.meta.gistId.slice(0, 7)}）。トークンは登録済みなので、入れ直す必要はありません。`
         : 'まだ同期していません。';
       // エラーの中身は iPad ではツールチップで見られないので、ここに出す
-      if (cloud.enabled && syncBtn.dataset.kind === 'error' && lastSyncError) {
+      if (cloud.enabled && syncDetail && (syncBtn.dataset.kind === 'error' || syncBtn.dataset.kind === 'busy')) {
         const err = document.createElement('p');
         err.className = 'sync-error';
-        err.textContent = '同期エラーの内容: ' + lastSyncError;
+        err.textContent = (syncBtn.dataset.kind === 'error' ? '同期エラーの内容: ' : 'やり直す理由: ') + syncDetail;
         state.after(err);
       }
       if (sharedToken) body.querySelector('.shared').hidden = false;
