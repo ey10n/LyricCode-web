@@ -6,7 +6,7 @@
   const { Editor, Text, UI, PdfImport, Sheet, Cloud, Library, ChordPalette } = LC;
 
   /** 画面に出す版の番号。公開し直すときは sw.js の CACHE と同じ番号に上げる */
-  const APP_VERSION = 'v12';
+  const APP_VERSION = 'v13';
 
   const MODE_NAMES = { lyric: '歌詞編集', chord: 'コード編集', both: '歌詞＋コード編集', view: '閲覧' };
   const MODE_KEYS = ['lyric', 'chord', 'both', 'view'];
@@ -41,6 +41,7 @@
   const library = new Library();
   const importInput = document.getElementById('importInput');
   let currentId = '';      // 開いている曲
+  let echoDoc = null;      // 同期で Windows 版から受け取った作業中の曲（snapshot を参照）
   let fileHandle = null;   // 上書き保存に使うファイル（対応ブラウザのみ。開いている曲をファイルにも書くとき）
   let playing = null;      // プレイリストを表示中なら { id, index, prevMode }
 
@@ -123,8 +124,11 @@
     clearTimeout(draftTimer);
     if (!currentSong()) return;
     library.saveOk = true;
-    library.update(currentId, { text: editor.getSheetText(true), style: editor.getStyle() });
+    const before = currentSong().updatedAt;
+    const s = library.update(currentId, { text: editor.getSheetText(true), style: editor.getStyle() });
     if (!library.saveOk) statusEl.textContent = 'ブラウザの保存領域がいっぱいで、保存できませんでした';
+    // この端末で編集したので、同期では Windows 版から受け取った曲ではなく、この曲を送る
+    if (s && s.updatedAt !== before) echoDoc = null;
   }
 
   function saveSettings() {
@@ -301,15 +305,53 @@
   }
 
   // 同期する内容：曲の一覧の全曲（曲ごとに新しい方を残す）。
-  // doc は曲の一覧を持たない前の版（v2）の端末向けに、開いている曲を入れておく
+  // doc は曲の一覧を持たない端末（Windows 版・前の版 v2）向けの、作業中の 1 曲。
+  // Windows 版から受け取った曲は、この端末で編集するまでそのまま送り返す
+  // （別の曲を送ると、Windows 版の画面がその曲に置き換わってしまうため）
   function snapshot() {
     saveDraft();
-    return { library: library.snapshot(), doc: { text: editor.getSheetText(true), fileName: songName() + '.lct' } };
+    const doc = echoDoc || { text: editor.getSheetText(true), fileName: songName() + '.lct' };
+    return { library: library.snapshot(), doc };
+  }
+
+  /** 改行や見出しの違いをならした .lct の文字列（同じ内容かを比べるため） */
+  function normalizeSheet(text) {
+    return Sheet.getSheetText(Sheet.parseSheetText(text || ''), true);
+  }
+
+  /**
+   * Windows 版が書いた内容（曲の一覧が無く、作業中の 1 曲 doc だけがある）を、曲の一覧に取り込む。
+   * 同じ名前の曲があれば中身を置き換え（点滅・色・太字はそのまま）、無ければ曲を加える
+   */
+  function importRemoteDoc(remote) {
+    const doc = remote.doc;
+    if (!doc || typeof doc.text !== 'string' || !Sheet.parseSheetText(doc.text).some((l) => l.text || l.chords.length)) return;
+    const name = String(doc.fileName || doc.suggestName || '').replace(/\.[^.]*$/, '').trim().normalize('NFC') || '無題';
+    const text = normalizeSheet(doc.text);
+    saveDraft();
+    let s = library.findByName(name);
+    if (s && normalizeSheet(s.text) === text) {
+      echoDoc = doc;
+      return;
+    }
+    if (s) s = library.update(s.id, { text });
+    else s = library.add(name, text, {});
+    echoDoc = doc;
+    if (s.id === currentId) {
+      editor.setSheetText(s.text, s.style);
+      editor.setModified(false);
+    }
+    statusEl.textContent = `他の端末（${remote.device || '不明'}）で変更された「${s.name}」を取り込みました`;
+    updateCaption();
+    if (songListRefresh) songListRefresh();
   }
 
   /** 他の端末の曲の一覧を合わせる。開いている曲が他の端末で変わっていたら読み直す */
   function mergeRemote(remote) {
-    if (!remote.library) return;
+    if (!remote.library) {
+      importRemoteDoc(remote);
+      return;
+    }
     saveDraft();
     const changed = library.mergeFrom(remote.library);
     if (changed.includes(currentId)) {
