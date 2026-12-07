@@ -743,3 +743,10 @@ body.viewing .statusbar { display: none; }
 @media (pointer: coarse) {
   body.viewing .toolbar button { min-height: 34px; padding: 2px 8px; }
 }
+
+/* 同期の画面に出すエラーの内容 */
+.sync-error {
+  color: #c62828;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

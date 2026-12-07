@@ -97,7 +97,13 @@
     if (!f) throw new SyncError('同期用の Gist の中身が見つかりません。');
     let text = f.content;
     // 大きいときは中身が省略されるので、元のファイルを取りに行く
-    if (f.truncated && f.raw_url) text = await (await fetch(f.raw_url, { cache: 'no-store' })).text();
+    if (f.truncated && f.raw_url) {
+      try {
+        text = await (await fetch(f.raw_url, { cache: 'no-store' })).text();
+      } catch (e) {
+        throw new SyncError('同期用の Gist の中身（大きいファイル）を読めませんでした。インターネット接続を確認してください。');
+      }
+    }
     try {
       const data = JSON.parse(text || '{}');
       return { ...data, rev: Number(data.rev) || 0 };
@@ -243,7 +249,9 @@
         const t = new Date();
         this.hooks.status('ok', `同期済み ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`, '');
       } catch (e) {
-        this.hooks.status('error', '同期エラー', e.message);
+        // 通信以外の思わぬエラーも、何が起きたか分かるように種類を付けて出す
+        const msg = e instanceof SyncError ? e.message : `${e && e.name || 'Error'}: ${e && e.message || e}`;
+        this.hooks.status('error', '同期エラー', msg);
       } finally {
         this.busy = false;
         if (this.again) {

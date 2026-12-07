@@ -6,7 +6,7 @@
   const { Editor, Text, UI, PdfImport, Sheet, Cloud, Library, ChordPalette } = LC;
 
   /** 画面に出す版の番号。公開し直すときは sw.js の CACHE と同じ番号に上げる */
-  const APP_VERSION = 'v13';
+  const APP_VERSION = 'v14';
 
   const MODE_NAMES = { lyric: '歌詞編集', chord: 'コード編集', both: '歌詞＋コード編集', view: '閲覧' };
   const MODE_KEYS = ['lyric', 'chord', 'both', 'view'];
@@ -413,6 +413,13 @@
       state.textContent = cloud.enabled
         ? `同期しています（${syncText.textContent}・同期先 Gist ${cloud.meta.gistId.slice(0, 7)}）。トークンは登録済みなので、入れ直す必要はありません。`
         : 'まだ同期していません。';
+      // エラーの中身は iPad ではツールチップで見られないので、ここに出す
+      if (cloud.enabled && syncBtn.dataset.kind === 'error' && lastSyncError) {
+        const err = document.createElement('p');
+        err.className = 'sync-error';
+        err.textContent = '同期エラーの内容: ' + lastSyncError;
+        state.after(err);
+      }
       if (sharedToken) body.querySelector('.shared').hidden = false;
       const stop = UI.addButton(buttons, '同期を止める', false, () => finish('stop'));
       stop.disabled = !cloud.enabled;
